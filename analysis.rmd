@@ -1,0 +1,417 @@
+---
+title: "Cancer data analysis"
+author: "ebrouill"
+date: "2026-12-16"
+output:
+  html_document:
+    self_contained: true
+    mathjax: null
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Prework: File and library setup 
+```{r}
+library(ggplot2)
+library(class)
+library(rmarkdown)
+library(knitr)
+
+dir.create("results", showWarnings = FALSE)
+dir.create("figures", showWarnings = FALSE)
+```
+
+## Part 1: Data import, dimensions, and summaries
+Read `data/data.csv` and `data/labels.csv`.
+```{r}
+data <- read.csv("data/data.csv")
+labels <- read.csv("data/labels.csv")
+```
+Use the sample IDs to confirm that the files refer to the same samples and align labels to expression rows.
+```{r}
+dim(data)
+dim(labels)
+str(data[, 1:5])
+str(labels)
+```
+Stop with an informative error if IDs are missing, duplicated, or mismatched; do not assume the rows already occur in matching order.
+```{r}
+id_col <- names(labels)[1]
+cancer_col <- names(labels)[2]
+
+if (any(is.na(data[[1]])) || any(is.na(labels[[id_col]]))) {
+  stop("Missing sample IDs")
+}
+
+if (any(duplicated(data[[1]])) || any(duplicated(labels[[id_col]]))) {
+  stop("Duplicate sample IDs")
+}
+
+if (!setequal(data[[1]], labels[[id_col]]) || nrow(data) != nrow(labels)) {
+  stop("Sample IDs do not match between data and labels")
+}
+
+labels <- labels[match(data[[1]], labels[[id_col]]), ]
+```
+Use `dim()`, `str()`, and appropriate summary functions to report the number of
+samples, expression features, cancer types, missing expression values, and
+missing labels. Confirm that expression measurements are numeric. Save a table of
+sample counts by cancer type to `results/cancer_sample_counts.csv`.
+```{r}
+#Did dim and str above but here are expression measurements check and table save
+expr <- data[, -1]
+
+all_numeric <- all(sapply(expr, is.numeric))
+if (!all_numeric) {
+  stop("Not all expression columns are numeric")
+}
+
+nrow(expr)                          # number of samples
+ncol(expr)                          # number of expression features
+length(unique(labels[[cancer_col]])) # number of cancer types
+sum(is.na(expr))                    # missing expression values
+sum(is.na(labels[[cancer_col]]))   # missing labels
+all_numeric                         # confirms numeric expression values
+
+counts <- as.data.frame(table(labels[[cancer_col]]))
+names(counts) <- c("cancer_type", "count")
+
+write.csv(counts, "results/cancer_sample_counts.csv", row.names = FALSE)
+counts
+```
+
+## Part 2: Visualizations with ggplot2 and PCA (15 points)
+Creating variables for easier reference
+```{r}
+vars <- apply(expr, 2, var)
+ord <- order(vars, decreasing = TRUE)
+
+top1 <- names(expr)[ord[1]]
+top2 <- names(expr)[ord[2]]
+top50 <- names(expr)[ord[1:50]]
+
+df <- data.frame(
+  gene1 = expr[[top1]],
+  gene2 = expr[[top2]],
+  cancer = labels[[cancer_col]]
+)
+```
+
+
+### 2.1 Scatter plot of two variable features
+- highest-variance feature on the x-axis and the second-highest-variance feature on the y-axis
+- Color points by cancer type
+- informative title, labeled axes using the feature names, a readable legend, and theme_minimal()
+- 
+```{r}
+scatterplot <- ggplot(df, aes(x = gene1, y = gene2, color = cancer)) +
+  geom_point() +
+  labs(title = "Top Two Highest-Variance Genes", x = top1, y = top2) +
+  theme_minimal()
+
+ggsave("figures/top_two_variable_genes.pdf", scatterplot)
+scatterplot
+```
+### Description of visible separation/overlap
+There is much overlap between four of five of the cancer types: BRCA, COAD, KIRC, and LUAD. Cancer type PRAD is much different from the others with its cluster in the opposite corner of the scatterplot.  
+
+### 2.2 Two-dimensional PCA 
+- 50 highest-variance features, center and scale them
+- use prcomp() for PCs
+- first two components with ggplot2, coloring samples by cancer type
+- axis labels that show the percentage of variance explained by PC1 and PC2, an informative title, and theme_minimal()
+- figures/pca_cancer_types.pdf and display it in the HTML
+```{r}
+pca <- prcomp(expr[, top50], center = TRUE, scale. = TRUE)
+pct <- round(100 * pca$sdev^2 / sum(pca$sdev^2), 2)
+
+pca_df <- data.frame(
+  PC1 = pca$x[, 1],
+  PC2 = pca$x[, 2],
+  cancer = labels[[cancer_col]]
+)
+
+pcaplot <- ggplot(pca_df, aes(x = PC1, y = PC2, color = cancer)) +
+  geom_point() +
+  labs(
+    title = "PCA of Top 50 Highest-Variance Genes",
+    x = paste0("PC1 (", pct[1], "%)"),
+    y = paste0("PC2 (", pct[2], "%)")
+  ) +
+  theme_minimal()
+
+ggsave("figures/pca_cancer_types.pdf", pcaplot)
+pcaplot
+pct[1:2]
+```
+### Report the variance and describe which cancer types appear separated/overlapping
+PC1 explains 29.49% of the variance and PC2 explains 24.91% of the variance (54.40% combined across the first two components). PRAD forms a cluster separate from the other cancer types on both principal components, but is more dramatically separated on PC1. KIRC is mostly separated along PC1. There is noticeable overlap between COAD and LUAD (and some overlap between LUAD and BRCA), and COAD appears to have fewer visible points, which might reflect fewer samples or points overlapping. 
+
+### 2.3 Distribution of one feature 
+```{r}
+myplot <- ggplot(df, aes(x = cancer, y = gene1, color=cancer)) +
+  geom_boxplot() +
+  labs(title = paste("Distribution of", top1), x = "Cancer Type", y = top1) +
+  theme_minimal()
+
+ggsave("figures/variable_gene_by_cancer.pdf", myplot)
+myplot
+```
+
+### Describe one visible difference or overlap
+The most visible difference is between PRAD and the other four cancer types (BRCA, COAD, KIRC, LUAD). PRAD's IQR is between 17.5 and 19, whereas the other four's IQR is between 0 and 5. 
+
+## Part 3: Functions, conditionals, loops, filtering, and grouping
+
+### 3.1 Test function 
+- reject non-numeric, non-finite, negative, or non-scalar inputs with stop() and an informative message
+```{r}
+#Making function
+expression_category <- function(x) {
+  if (!is.numeric(x) || length(x) != 1) {
+    stop("x must be a single numeric value")
+  }
+  if (is.infinite(x) || (!is.na(x) && x < 0)) {
+    stop("x must be non-negative and finite (or NA_real_)")
+  }
+  if (is.na(x)) {
+    return(NA_character_)
+  }
+  if (x < 5) {
+    return("low")
+  } else if (x < 10) {
+    return("medium")
+  } else {
+    return("high")
+  }
+}
+
+#Checks on specified points 
+expression_category(0)
+expression_category(4.99)
+expression_category(5)
+expression_category(9.99)
+expression_category(10)
+expression_category(20)
+expression_category(NA_real_)
+
+#Error checks without stopping knit 
+try(expression_category(-1), silent = TRUE)
+try(expression_category(Inf), silent = TRUE)
+try(expression_category("five"), silent = TRUE)
+try(expression_category(c(1, 2)), silent = TRUE)
+```
+### 3.2 Apply the function and filter samples
+- for loop: classify the expression values of the highest-variance feature for each samples
+- results as an expression_category column
+- conditional filter for "high" category
+- Save the selected sample ID, cancer type, expression value, and category to results/high_expression_samples.csv
+```{r}
+cats <- character(nrow(expr))
+
+for (i in 1:nrow(expr)) {
+  cats[i] <- expression_category(expr[[top1]][i])
+}
+
+df$expression_category <- cats
+
+high_df <- data.frame(
+  sample_id = data[[1]],
+  cancer_type = labels[[cancer_col]],
+  expression_value = expr[[top1]],
+  expression_category = df$expression_category
+)
+
+high_only <- high_df[!is.na(high_df$expression_category) & high_df$expression_category == "high", ]
+
+write.csv(high_only, "results/high_expression_samples.csv", row.names = FALSE)
+nrow(high_only)
+```
+
+### 3.3 Group and summarize 
+- cancer-type-by-expression-category count table using the loop results
+- incl all 15 cancer-type/category combinations, including zero counts, and save it to results/expression_category_counts.csv
+- 
+```{r}
+cat_factor <- factor(df$expression_category, levels = c("low", "medium", "high"))
+cancer_factor <- factor(labels[[cancer_col]])
+
+count_table <- as.data.frame(table(cancer_type = cancer_factor, expression_category = cat_factor))
+names(count_table)[names(count_table) == "Freq"] <- "count"
+
+write.csv(count_table, "results/expression_category_counts.csv", row.names = FALSE)
+count_table
+
+#Overall counts 
+table(cat_factor)
+```
+
+### Report overall counts and explain cutoffs as programming rules rather than validated bio/clinical boundaries
+My overall counts for all 801 samples were: 
+low  medium   high 
+633     29    139 
+Expression_counts_category.csv shows that all PRAD samples are in "high" with 136 (has 0 in "low" and "medium"). BRCA is the only other cancer type with "high" samples (3 out of its 300). However, BRCA and the other cancer types (COAD, KIRC, and LUAD) have most of their samples in "low."
+These categories (low, medium, high) are thresholds arbitrarily decided in my programming by <5, <10, and >=10. As far as I know, these aren't validated biological or clinical cutoffs. 
+
+## Part 4: k-NN classification with raw vs. filtered data
+
+### 4.1 Shared train/test split using caret
+- Set set.seed(42
+- For ea. cancer type, randomly select 70% of samples for training, rounding down to a whole sample 
+- Use the remaining samples for testing. 
+- Use this same split for both k-NN analyses 
+```{r}
+library(caret)
+
+set.seed(42)
+y <- factor(labels[[cancer_col]])
+train_idx <- c()
+
+for (ct in levels(y)) {
+  ct_rows <- which(y == ct)
+  n_tr <- floor(0.7 * length(ct_rows))
+  chosen <- sample(ct_rows, size = n_tr)
+  train_idx <- c(train_idx, chosen)
+}
+
+test_idx <- setdiff(seq_len(nrow(expr)), train_idx)
+
+train_raw <- expr[train_idx, ]
+test_raw <- expr[test_idx, ]
+y_train <- y[train_idx]
+y_test <- y[test_idx]
+
+split_table <- data.frame(
+  cancer_type = levels(y),
+  train = as.numeric(table(factor(y_train, levels = levels(y)))),
+  test = as.numeric(table(factor(y_test, levels = levels(y))))
+)
+split_table
+```
+### Report train/test counts by cancer type
+
+
+### 4.2 k-NN with raw and filtered features
+- fit with k=5
+- raw: ALL features with nonzero SD in training set
+- filtered: 50 highest-variance features using training samples only
+- for both: calculate scaling means and SDs, use to standardize, set.seed(42) immediately before each class::knn() call
+- save accuracy and confusion in csvs
+```{r}
+#Raw 
+keep_raw <- apply(train_raw, 2, sd) > 0
+tr_raw_x <- train_raw[, keep_raw]
+te_raw_x <- test_raw[, keep_raw]
+
+tr_raw_scaled <- scale(tr_raw_x)
+te_raw_scaled <- scale(
+  te_raw_x,
+  center = attr(tr_raw_scaled, "scaled:center"),
+  scale = attr(tr_raw_scaled, "scaled:scale")
+)
+
+set.seed(42)
+pred_raw <- class::knn(
+  train = tr_raw_scaled,
+  test = te_raw_scaled,
+  cl = y_train,
+  k = 5
+)
+acc_raw <- mean(pred_raw == y_test)
+
+#Filtered 
+tr_vars <- apply(train_raw, 2, var)
+top50_tr <- names(expr)[order(tr_vars, decreasing = TRUE)[1:50]]
+
+tr_filt_scaled <- scale(train_raw[, top50_tr])
+te_filt_scaled <- scale(
+  test_raw[, top50_tr],
+  center = attr(tr_filt_scaled, "scaled:center"),
+  scale = attr(tr_filt_scaled, "scaled:scale")
+)
+
+set.seed(42)
+pred_filt <- class::knn(
+  train = tr_filt_scaled,
+  test = te_filt_scaled,
+  cl = y_train,
+  k = 5
+)
+acc_filt <- mean(pred_filt == y_test)
+
+#Save accuracy
+metrics_df <- data.frame(
+  Model = c("Raw", "Filtered"),
+  n_train = c(nrow(tr_raw_scaled), nrow(tr_filt_scaled)),
+  n_test = c(nrow(te_raw_scaled), nrow(te_filt_scaled)),
+  n_features = c(ncol(tr_raw_scaled), ncol(tr_filt_scaled)),
+  k = c(5, 5),
+  accuracy = c(acc_raw, acc_filt)
+)
+write.csv(metrics_df, "results/knn_raw_vs_filtered_metrics.csv", row.names = FALSE)
+metrics_df
+
+#Save confusion (all 25 combos per model)
+cm_raw <- as.data.frame(table(Actual = y_test, Predicted = factor(pred_raw, levels = levels(y))))
+cm_raw$Model <- "Raw"
+cm_raw <- cm_raw[, c("Model", "Actual", "Predicted", "Freq")]
+
+cm_filt <- as.data.frame(table(Actual = y_test, Predicted = factor(pred_filt, levels = levels(y))))
+cm_filt$Model <- "Filtered"
+cm_filt <- cm_filt[, c("Model", "Actual", "Predicted", "Freq")]
+
+conf_df <- rbind(cm_raw, cm_filt)
+write.csv(conf_df, "results/knn_raw_vs_filtered_confusion.csv", row.names = FALSE)
+```
+### Explanation for why the raw and filtered models must use the same split, and identify one limitation of this single train/test evaluation.
+Using the same train and test samples ensures a representative comparison between the raw and filtered models so any difference in accuracy comes from feature selection rather than getting an "easier" or "harder" test set.
+A limitation of using a single train/test split is the accuracy. Accuracy here depends on which samples ended up being used in the training/test split, so it's based on sampling luck and doesn't show how much accuracy varies in different splits. 
+
+### 4.3 Visualize and interpret the kNN clusters
+- plot the kNN classifications using PCA of raw predicted, actual predicted, and actual cancer types
+- use patchwork to combine the PCA plots
+```{r}
+library(patchwork)
+
+test_pca <- prcomp(te_filt_scaled, center = FALSE, scale. = FALSE)
+test_pca_df <- data.frame(
+  PC1 = test_pca$x[, 1],
+  PC2 = test_pca$x[, 2],
+  raw_pred = pred_raw,
+  filt_pred = pred_filt,
+  actual = y_test
+)
+
+g_raw <- ggplot(test_pca_df, aes(x = PC1, y = PC2, color = raw_pred)) +
+  geom_point(size = .9) +
+  labs(title = "Raw k-NN Predicted", color = "Class") +
+  theme_minimal()
+
+g_filt <- ggplot(test_pca_df, aes(x = PC1, y = PC2, color = filt_pred)) +
+  geom_point(size = .9) +
+  labs(title = "Filtered k-NN Predicted", color = "Class") +
+  theme_minimal()
+
+g_act <- ggplot(test_pca_df, aes(x = PC1, y = PC2, color = actual)) +
+  geom_point(size = .9) +
+  labs(title = "Actual Cancer Type", color = "Class") +
+  theme_minimal()
+
+combined_pca <- (g_raw + g_filt + g_act) + patchwork::plot_layout(ncol = 2)
+
+ggsave("figures/knn_pca_comparison.pdf", combined_pca, width = 12, height = 8)
+combined_pca
+```
+### Interpretation 
+The three panels show that the predicted class assignments closely match the actual cancer types on the test set. There is a main cluster containing three of the five cancer types (BRCA, COAD, and LUAD). PRAD is well separated from this main cluster (in the negative direction of PC1), and KIRC is mostly separated from it as well (positive direction of PC1). The models produce nearly identical cluster patterns, showing that filtering to the 50 highest variance points preserves the main class structure without noticeably changing the prediction layout. 
+
+## Part 5: Reproducibility and GitHub
+
+```{r}
+dir.create("results", showWarnings = FALSE)
+writeLines(capture.output(sessionInfo()), "results/sessionInfo.txt")
+sessionInfo()
+```
+
