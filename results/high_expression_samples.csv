@@ -1,4 +1,4 @@
-"sample_id","cancer_type","expression_value","expression_category"
+"sample_id","cancer_type","expression","expression_category"
 "sample_0","PRAD",18.5251613752,"high"
 "sample_2","PRAD",16.0535971492,"high"
 "sample_3","PRAD",18.3717936572,"high"
